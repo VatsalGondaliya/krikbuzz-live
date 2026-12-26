@@ -218,6 +218,7 @@ export async function buildMatchScorecard(matchId, overrideLoopCount = null) {
     totalWicketsInMatch: balls.filter((b) => b.isWicket).length,
     topScorer: allBatting[0] || null,
     bestBowler: allBowling[0] || null,
+    inningsSummaries: match.inningsSummaries || [],
     inningsData: [innings1, innings2].filter((inn) => inn.ballCount > 0),
     recentBalls,
   };
@@ -248,6 +249,7 @@ export function serializeMatchSummary(match) {
     nonStriker: match.nonStriker,
     bowler: match.bowler,
     resultText: match.resultText,
+    inningsSummaries: match.inningsSummaries || [],
     simulatorRunning: match.simulatorRunning,
     simIntervalMs: match.simIntervalMs,
     teams: {

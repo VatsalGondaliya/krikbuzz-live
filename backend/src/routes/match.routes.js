@@ -1,6 +1,7 @@
 import { Router } from "express";
 import {
   askMatch,
+  createMatch,
   createPrediction,
   getBallsSince,
   getChatMessages,
@@ -16,6 +17,7 @@ import { authenticate, optionalAuth, requireRole } from "../middlewares/auth.mid
 const router = Router();
 
 router.get("/", listMatches);
+router.post("/", authenticate, requireRole("admin"), createMatch);
 router.get("/:id", getMatch);
 router.get("/:id/balls", getBallsSince);
 

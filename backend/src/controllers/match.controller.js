@@ -40,6 +40,28 @@ const simulateSchema = z.object({
   intervalMs: z.coerce.number().int().min(500).max(5000).optional(),
 });
 
+const createMatchSchema = z.object({
+  matchId: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9][a-z0-9-]{1,40}$/, "matchId must be lowercase letters, numbers, or hyphens"),
+  title: z.string().trim().min(3, "Title is required").max(100),
+  formatOvers: z.coerce.number().int().min(1).max(50).default(20),
+  homeCode: z.string().trim().toUpperCase().min(2).max(5),
+  homeName: z.string().trim().min(2).max(40),
+  awayCode: z.string().trim().toUpperCase().min(2).max(5),
+  awayName: z.string().trim().min(2).max(40),
+  autoStart: z.boolean().optional().default(false),
+});
+
+function buildDefaultSquad(code) {
+  return {
+    players: Array.from({ length: 11 }, (_, i) => `${code} Batter ${i + 1}`),
+    bowlers: Array.from({ length: 5 }, (_, i) => `${code} Bowler ${i + 1}`),
+  };
+}
+
 function formatBallForClient(ball) {
   return {
     type: "ball",
@@ -76,6 +98,69 @@ export async function listMatches(_req, res, next) {
 
     return res.status(200).json({
       matches: matches.map(serializeMatchSummary),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function createMatch(req, res, next) {
+  try {
+    const data = createMatchSchema.parse(req.body);
+    const existing = await Match.exists({ matchId: data.matchId });
+    if (existing) {
+      return res.status(409).json({ error: `Match "${data.matchId}" already exists` });
+    }
+
+    const homeSquad = buildDefaultSquad(data.homeCode);
+    const awaySquad = buildDefaultSquad(data.awayCode);
+
+    const match = await Match.create({
+      matchId: data.matchId,
+      title: data.title,
+      teams: {
+        home: {
+          code: data.homeCode,
+          name: data.homeName,
+          players: homeSquad.players,
+          bowlers: homeSquad.bowlers,
+        },
+        away: {
+          code: data.awayCode,
+          name: data.awayName,
+          players: awaySquad.players,
+          bowlers: awaySquad.bowlers,
+        },
+      },
+      formatOvers: data.formatOvers,
+      status: data.autoStart ? "live" : "paused",
+      loopCount: 1,
+      innings: 1,
+      currentOver: 0,
+      legalBallsInOver: 0,
+      totalLegalBalls: 0,
+      runs: 0,
+      wickets: 0,
+      target: null,
+      lastSeq: 0,
+      battingTeam: data.homeCode,
+      bowlingTeam: data.awayCode,
+      striker: homeSquad.players[0],
+      nonStriker: homeSquad.players[1],
+      bowler: awaySquad.bowlers[0],
+      previousBowler: "",
+      fallenBatters: [],
+      nextBatterIndex: 2,
+      simulatorRunning: data.autoStart,
+      simIntervalMs: 2500,
+    });
+
+    if (data.autoStart) {
+      startSimulator(match.matchId, match.simIntervalMs);
+    }
+
+    return res.status(201).json({
+      match: serializeMatchSummary(match),
     });
   } catch (err) {
     next(err);

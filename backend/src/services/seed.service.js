@@ -99,3 +99,128 @@ export async function seedDemoMatch() {
   console.log("[seed] Created always-live demo match (matchId: demo)");
   return match;
 }
+
+export const SAMPLE_MATCHES = [
+  {
+    matchId: "eng-vs-sa",
+    title: "ENG vs SA — T20 Showcase",
+    formatOvers: 20,
+    teams: {
+      home: {
+        code: "ENG",
+        name: "England",
+        players: [
+          "P. Salt",
+          "J. Buttler",
+          "W. Jacks",
+          "H. Brook",
+          "J. Bairstow",
+          "L. Livingstone",
+          "M. Ali",
+          "S. Curran",
+          "J. Archer",
+          "A. Rashid",
+          "M. Wood",
+        ],
+        bowlers: ["J. Archer", "M. Wood", "S. Curran", "A. Rashid", "M. Ali", "L. Livingstone"],
+      },
+      away: {
+        code: "SA",
+        name: "South Africa",
+        players: [
+          "Q. de Kock",
+          "R. Hendricks",
+          "A. Markram",
+          "H. Klaasen",
+          "D. Miller",
+          "T. Stubbs",
+          "M. Jansen",
+          "K. Maharaj",
+          "K. Rabada",
+          "A. Nortje",
+          "T. Shamsi",
+        ],
+        bowlers: ["K. Rabada", "A. Nortje", "M. Jansen", "K. Maharaj", "T. Shamsi", "A. Markram"],
+      },
+    },
+  },
+  {
+    matchId: "nz-vs-pak",
+    title: "NZ vs PAK — T20 Clash",
+    formatOvers: 20,
+    teams: {
+      home: {
+        code: "NZ",
+        name: "New Zealand",
+        players: [
+          "F. Allen",
+          "D. Conway",
+          "K. Williamson",
+          "D. Mitchell",
+          "G. Phillips",
+          "M. Chapman",
+          "J. Neesham",
+          "M. Santner",
+          "T. Southee",
+          "T. Boult",
+          "L. Ferguson",
+        ],
+        bowlers: ["T. Boult", "T. Southee", "L. Ferguson", "M. Santner", "J. Neesham", "G. Phillips"],
+      },
+      away: {
+        code: "PAK",
+        name: "Pakistan",
+        players: [
+          "M. Rizwan",
+          "B. Azam",
+          "F. Zaman",
+          "I. Ahmed",
+          "S. Khan",
+          "A. Khan",
+          "M. Nawaz",
+          "S. Afridi",
+          "N. Shah",
+          "H. Rauf",
+          "M. Amir",
+        ],
+        bowlers: ["S. Afridi", "N. Shah", "H. Rauf", "M. Amir", "S. Khan", "M. Nawaz"],
+      },
+    },
+  },
+];
+
+export async function seedSampleMatches() {
+  for (const sample of SAMPLE_MATCHES) {
+    const existing = await Match.findOne({ matchId: sample.matchId });
+    if (existing) continue;
+
+    await Match.create({
+      matchId: sample.matchId,
+      title: sample.title,
+      teams: sample.teams,
+      formatOvers: sample.formatOvers,
+      status: "paused",
+      loopCount: 1,
+      innings: 1,
+      currentOver: 0,
+      legalBallsInOver: 0,
+      totalLegalBalls: 0,
+      runs: 0,
+      wickets: 0,
+      target: null,
+      lastSeq: 0,
+      battingTeam: sample.teams.home.code,
+      bowlingTeam: sample.teams.away.code,
+      striker: sample.teams.home.players[0],
+      nonStriker: sample.teams.home.players[1],
+      bowler: sample.teams.away.bowlers[0],
+      previousBowler: "",
+      fallenBatters: [],
+      nextBatterIndex: 2,
+      // Keep paused by default so only "demo" auto-ticks and uses Gemini quota
+      simulatorRunning: false,
+      simIntervalMs: config.simIntervalMs,
+    });
+    console.log(`[seed] Created sample match (matchId: ${sample.matchId}, paused)`);
+  }
+}

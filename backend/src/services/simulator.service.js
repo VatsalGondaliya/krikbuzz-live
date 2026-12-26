@@ -1,10 +1,15 @@
 import { Ball } from "../models/ball.model.js";
+import { ChatMessage } from "../models/chatMessage.model.js";
 import { Match } from "../models/match.model.js";
 import { calculateRunRate, formatOvers } from "../utils/cricketMath.js";
 import { matchChannel, publishEvent } from "../utils/eventBus.js";
-import { generateBallCommentary, generateFallbackCommentary } from "./gemini.service.js";
+import {
+  generateBallCommentary,
+  generateFallbackCommentary,
+  generateInningsSummary,
+} from "./gemini.service.js";
 import { scoreOverPredictions } from "./prediction.service.js";
-import { serializeMatchSummary } from "./stats.service.js";
+import { buildMatchScorecard, serializeMatchSummary } from "./stats.service.js";
 
 const timers = new Map();
 const inFlight = new Set();
@@ -75,10 +80,20 @@ function getNextBowler(bowlers, previousBowler) {
 
 /**
  * Reset match innings/score state while keeping `seq` strictly monotonically increasing!
+ * For the always-live "demo" match, clears previous match Ball and ChatMessage documents
+ * before the new match starts so Atlas storage stays bounded and chat starts fresh.
  */
 export async function resetMatchState(matchId) {
   const match = await Match.findOne({ matchId });
   if (!match) return null;
+
+  const clearedHistory = matchId === "demo";
+  if (clearedHistory) {
+    await Promise.all([
+      Ball.deleteMany({ matchId }),
+      ChatMessage.deleteMany({ matchId }),
+    ]);
+  }
 
   match.loopCount += 1;
   match.innings = 1;
@@ -99,12 +114,14 @@ export async function resetMatchState(matchId) {
   match.nextBatterIndex = 2;
   match.resultText = "";
   match.inningsBreakUntil = null;
+  match.inningsSummaries = [];
   match.status = match.simulatorRunning ? "live" : "paused";
   await match.save();
 
   publishEvent(matchChannel(matchId), {
     type: "match_state",
     matchId,
+    clearedHistory,
     match: serializeMatchSummary(match),
   });
 
@@ -131,8 +148,7 @@ export async function simulateOneBall(matchId) {
       match.inningsBreakUntil = null;
       if (match.status === "completed") {
         if (matchId === "demo") {
-          inFlight.delete(matchId);
-          return resetMatchState(matchId);
+          return await resetMatchState(matchId);
         }
         match.simulatorRunning = false;
         await match.save();
@@ -353,11 +369,77 @@ export async function simulateOneBall(matchId) {
       });
     }
 
+    // G2: Non-blocking AI innings summary with 3 grounded highlights when an innings ends
+    if (inningsEnded) {
+      const endedInnings = ballDoc.innings;
+      const endedLoopCount = ballDoc.loopCount;
+      const endedBattingTeam = match.battingTeam;
+      const endedScore = {
+        runs: scoreAfter.runs,
+        wickets: scoreAfter.wickets,
+        overs: scoreAfter.overs,
+      };
+      const endedResultText = match.resultText || "";
+
+      void (async () => {
+        try {
+          const scorecard = await buildMatchScorecard(matchId, endedLoopCount);
+          const innStats = scorecard?.inningsData?.find((i) => i.innings === endedInnings);
+          const highlights = await generateInningsSummary(
+            innStats
+              ? { ...innStats, resultText: endedResultText }
+              : {
+                  innings: endedInnings,
+                  team: endedBattingTeam,
+                  runs: endedScore.runs,
+                  wickets: endedScore.wickets,
+                  overs: endedScore.overs,
+                  runRate: scoreAfter.runRate,
+                  batting: [],
+                  resultText: endedResultText,
+                }
+          );
+
+          const summaryEntry = {
+            innings: endedInnings,
+            battingTeam: endedBattingTeam,
+            runs: endedScore.runs,
+            wickets: endedScore.wickets,
+            overs: endedScore.overs,
+            highlights,
+            generatedAt: new Date(),
+          };
+
+          // Guard with loopCount so an old demo loop never writes into a freshly restarted match
+          const removeOld = await Match.updateOne(
+            { matchId, loopCount: endedLoopCount },
+            { $pull: { inningsSummaries: { innings: endedInnings } } }
+          );
+          if (removeOld.matchedCount === 0) return;
+
+          await Match.updateOne(
+            { matchId, loopCount: endedLoopCount },
+            { $push: { inningsSummaries: summaryEntry } }
+          );
+
+          publishEvent(matchChannel(matchId), {
+            type: "innings_summary",
+            matchId,
+            loopCount: endedLoopCount,
+            summary: summaryEntry,
+          });
+        } catch (err) {
+          console.error("[simulator] Failed to generate innings summary:", err.message);
+        }
+      })();
+    }
+
     // Fire-and-forget async Gemini commentary (updates DB + patches clients over WS)
     void (async () => {
       try {
         const commentary = await generateBallCommentary(ballDoc);
-        await Ball.updateOne({ _id: ballDoc._id }, { $set: { commentary } });
+        const updated = await Ball.updateOne({ _id: ballDoc._id }, { $set: { commentary } });
+        if (updated.matchedCount === 0) return;
         publishEvent(matchChannel(matchId), {
           type: "commentary",
           matchId: ballDoc.matchId,

@@ -275,3 +275,142 @@ export async function answerMatchQuestion(question, matchContext) {
     return answerFromContextFallback(question, matchContext);
   }
 }
+
+/**
+ * Deterministic 3-highlight innings summary strictly derived from computed innings stats.
+ */
+export function generateFallbackInningsHighlights(inningsStats) {
+  const team = inningsStats.team || inningsStats.battingTeam || "Batting side";
+  const runs = inningsStats.runs ?? 0;
+  const wickets = inningsStats.wickets ?? 0;
+  const overs = inningsStats.overs || "0.0";
+  const runRate = inningsStats.runRate ?? 0;
+  const top = inningsStats.topScorer;
+  const best = inningsStats.bestBowler;
+  const bigOver = inningsStats.highestOver;
+  const fours = (inningsStats.batting || []).reduce((s, b) => s + (b.fours || 0), 0);
+  const sixes = (inningsStats.batting || []).reduce((s, b) => s + (b.sixes || 0), 0);
+
+  const highlight1 = top
+    ? `${team} finished on ${runs}/${wickets} in ${overs} overs (run rate ${runRate}), powered by ${top.name} with ${top.runs} off ${top.balls} balls.`
+    : `${team} finished on ${runs}/${wickets} in ${overs} overs at a run rate of ${runRate}.`;
+
+  const highlight2 = best
+    ? `${best.name} led the bowling attack with ${best.wickets} wicket${best.wickets === 1 ? "" : "s"} for ${best.runs} runs in ${best.overs} overs (economy ${best.economy}).`
+    : `The batting side lost ${wickets} wicket${wickets === 1 ? "" : "s"} with ${inningsStats.extras?.total || 0} extra runs conceded.`;
+
+  let highlight3;
+  if (bigOver && bigOver.runs > 0) {
+    highlight3 = `Over ${bigOver.displayOver} was the most productive over with ${bigOver.runs} runs, as ${team} struck ${fours} fours and ${sixes} sixes overall.`;
+  } else if (inningsStats.resultText) {
+    highlight3 = `${inningsStats.resultText}, with ${fours} fours and ${sixes} sixes struck during the innings.`;
+  } else {
+    highlight3 = `The innings featured ${fours} fours, ${sixes} sixes, and ${inningsStats.extras?.total || 0} extra runs.`;
+  }
+
+  return [highlight1, highlight2, highlight3];
+}
+
+/**
+ * Generate an AI innings summary with EXACTLY 3 grounded highlights when an innings ends (G2).
+ * Never throws; validates every highlight's numbers against INNINGS_CONTEXT.
+ */
+export async function generateInningsSummary(inningsStats) {
+  if (!inningsStats) {
+    return ["Innings completed.", "Full batting and bowling figures are available in the scorecard.", "Next innings starting shortly."];
+  }
+
+  const fallback = generateFallbackInningsHighlights(inningsStats);
+  const client = getClient();
+  if (!client) return fallback;
+
+  const fours = (inningsStats.batting || []).reduce((s, b) => s + (b.fours || 0), 0);
+  const sixes = (inningsStats.batting || []).reduce((s, b) => s + (b.sixes || 0), 0);
+
+  const summaryContext = {
+    innings: inningsStats.innings,
+    team: inningsStats.team || inningsStats.battingTeam,
+    runs: inningsStats.runs,
+    wickets: inningsStats.wickets,
+    overs: inningsStats.overs,
+    runRate: inningsStats.runRate,
+    extras: inningsStats.extras?.total || 0,
+    fours,
+    sixes,
+    topScorer: inningsStats.topScorer
+      ? {
+          name: inningsStats.topScorer.name,
+          runs: inningsStats.topScorer.runs,
+          balls: inningsStats.topScorer.balls,
+          fours: inningsStats.topScorer.fours,
+          sixes: inningsStats.topScorer.sixes,
+          strikeRate: inningsStats.topScorer.strikeRate,
+        }
+      : null,
+    bestBowler: inningsStats.bestBowler
+      ? {
+          name: inningsStats.bestBowler.name,
+          wickets: inningsStats.bestBowler.wickets,
+          runs: inningsStats.bestBowler.runs,
+          overs: inningsStats.bestBowler.overs,
+          economy: inningsStats.bestBowler.economy,
+        }
+      : null,
+    highestOver: inningsStats.highestOver
+      ? {
+          displayOver: inningsStats.highestOver.displayOver,
+          runs: inningsStats.highestOver.runs,
+          wickets: inningsStats.highestOver.wickets,
+        }
+      : null,
+    resultText: inningsStats.resultText || null,
+  };
+
+  const contextJson = JSON.stringify(summaryContext);
+  const prompt = [
+    "You are Krikbuzz Live's cricket analyst.",
+    "Write a crisp innings summary containing EXACTLY 3 single-sentence highlights.",
+    "STRICT RULES:",
+    "1. Use ONLY facts and numbers explicitly present in INNINGS_CONTEXT.",
+    "2. Do NOT invent shots, pitch reports, crowd reactions, or outside player stats.",
+    "3. Return ONLY valid JSON with shape: {\"highlights\": [\"...\", \"...\", \"...\"]}.",
+    "",
+    `INNINGS_CONTEXT: ${contextJson}`,
+  ].join("\n");
+
+  try {
+    const response = await withTimeout(
+      client.models.generateContent({
+        model: config.geminiModel,
+        contents: prompt,
+        config: {
+          temperature: 0.2,
+          maxOutputTokens: 260,
+          responseMimeType: "application/json",
+        },
+      }),
+      6000
+    );
+
+    const raw = (response?.text || "").trim();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed?.highlights) || parsed.highlights.length !== 3) {
+      return fallback;
+    }
+
+    const cleaned = parsed.highlights.map((h) => String(h || "").replace(/\s+/g, " ").trim());
+    if (cleaned.some((h) => h.length < 8)) {
+      return fallback;
+    }
+
+    // Numeric grounding guardrail on every single highlight
+    if (cleaned.some((h) => !areNumbersGrounded(h, contextJson))) {
+      console.warn("[gemini] Rejected ungrounded innings summary:", cleaned);
+      return fallback;
+    }
+
+    return cleaned.map((h) => h.slice(0, 220));
+  } catch {
+    return fallback;
+  }
+}
