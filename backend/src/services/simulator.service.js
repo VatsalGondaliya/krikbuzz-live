@@ -243,26 +243,43 @@ export async function simulateOneBall(matchId) {
       runRate: calculateRunRate(nextRuns, nextLegalBalls),
     };
 
-    const ballDoc = await Ball.create({
-      matchId,
-      seq,
-      loopCount: match.loopCount,
-      innings: match.innings,
-      over,
-      ballInOver,
-      isLegal,
-      batter: match.striker,
-      bowler: match.bowler,
-      runsBatter,
-      runsExtra,
-      totalRuns,
-      extraType,
-      isWicket,
-      wicketType,
-      dismissedBatter,
-      commentary: "",
-      scoreAfter,
-    });
+    let ballDoc;
+    try {
+      ballDoc = await Ball.create({
+        matchId,
+        seq,
+        loopCount: match.loopCount,
+        innings: match.innings,
+        over,
+        ballInOver,
+        isLegal,
+        batter: match.striker,
+        bowler: match.bowler,
+        runsBatter,
+        runsExtra,
+        totalRuns,
+        extraType,
+        isWicket,
+        wicketType,
+        dismissedBatter,
+        commentary: "",
+        scoreAfter,
+      });
+    } catch (err) {
+      // Self-heal if match.lastSeq fell behind balls (e.g. crash between Ball.create and match.save,
+      // or a second simulator instance wrote to the same Atlas DB).
+      if (err?.code === 11000) {
+        const latest = await Ball.findOne({ matchId }).sort({ seq: -1 }).select("seq").lean();
+        if (latest && latest.seq >= match.lastSeq) {
+          await Match.updateOne({ matchId }, { $max: { lastSeq: latest.seq } });
+          console.warn(
+            `[simulator:${matchId}] Self-healed lastSeq ${match.lastSeq} -> ${latest.seq} after E11000`
+          );
+          return null;
+        }
+      }
+      throw err;
+    }
 
     // Update match state
     match.lastSeq = seq;
