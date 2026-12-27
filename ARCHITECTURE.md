@@ -99,6 +99,7 @@ sequenceDiagram
     WS-->>C: Stream seq=14 directly
 ```
 
+- **Self-healing simulator sequence (`simulator.service.js`):** If `Ball.create()` ever hits `E11000` (e.g., an interrupted tick between `Ball.create` and `match.save()` or two processes briefly sharing the same DB), the simulator reads the highest stored `seq`, atomically advances `match.lastSeq` via `$max`, and resumes ticking on the next interval.
 - **Efficiency for 50+ clients:** Each live broadcast event is `JSON.stringify`-serialized **once** per event (not once per socket) and sent only to clients with `readyState === WebSocket.OPEN`. Ring-buffer entries are also pre-serialized on insert/patch.
 - **Connection hygiene:** Server pings every 25 seconds and terminates unresponsive sockets to prevent leaked memory. Timers call `.unref()` so they never keep the process alive during shutdown/tests.
 - **Client side (`useMatchSocket.js`):** Tracks `lastSeqRef` on every received ball and deduplicates via `seenSeqsRef`. On disconnect, it reconnects with jittered exponential backoff (capped at 10s) passing `?matchId=<id>&since=<lastSeq>`.
@@ -133,7 +134,7 @@ All LLM calls go through `backend/src/services/gemini.service.js` using `@google
 | **API response format** | Flat JSON shapes | Required contract routes return `{ status: "ok" }`, `{ token, user }`, `{ balls }`, `{ answer }` directly instead of wrapping inside `{ data, success, statusCode }`. |
 | **Demo match history** | Delete `demo` balls & chat on loop reset | Keeps free-tier MongoDB Atlas M0 storage bounded indefinitely while `lastSeq` stays monotonic. Trade-off: if a client drops right before a loop reset and reconnects immediately after, replay returns empty until the new loop bowls fresh deliveries. |
 | **Database** | MongoDB (Mongoose) | Matches the existing project setup and stores flexible embedded structures (`teams`, `scoreAfter`, `inningsSummaries`). Trade-off: relational joins and ACID multi-row updates require explicit compound unique indexes and bulk writes instead of SQL transactions. |
-| **Hosting** | Render free tier + Vercel + Atlas M0 | ₹0 cost. Trade-off: Render free instances sleep after 15 min idle, which pauses the `demo` simulator — mitigated with an external free uptime monitor pinging `GET /api/health` every 5–10 min. |
+| **Hosting** | Render free tier + Netlify + Atlas M0 | ₹0 cost. Trade-off: Render free instances sleep after 15 min idle, which pauses the `demo` simulator — mitigated with a free `cron-job.org` monitor pinging `GET /api/health` every 10 min. |
 
 ---
 

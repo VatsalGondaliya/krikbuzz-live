@@ -4,10 +4,11 @@ A mobile-first, real-time cricket match centre powered by WebSockets, MongoDB, a
 
 ## Live Demo
 
-- **Frontend:** `<add-your-vercel-url>`
-- **Backend API:** `<add-your-render-url>`
-- **WebSocket Endpoint:** `wss://<your-render-host>/ws?matchId=demo&since=0`
-- **Health Check:** `GET <your-render-url>/api/health` → `{ "status": "ok" }`
+- **Frontend (Netlify):** https://krikbuzz-live-hoqy.netlify.app
+- **Backend API (Render):** https://krikbuzz-live-api-et9c.onrender.com
+- **WebSocket Endpoint:** `wss://krikbuzz-live-api-et9c.onrender.com/ws?matchId=demo&since=0`
+- **Health Check:** `GET https://krikbuzz-live-api-et9c.onrender.com/api/health` → `{ "status": "ok" }`
+- **GitHub Repository:** https://github.com/VatsalGondaliya/krikbuzz-live
 
 > The `demo` match (`IND vs AUS — Live T20`) is auto-seeded and starts ticking automatically on server boot (one ball every 2.5 seconds by default, looping continuously). No manual `/simulate` call is required to keep it live.
 
@@ -98,8 +99,8 @@ Krikbuzz _live/
 
 ### 1. Clone the repository
 ```bash
-git clone <your-repo-url>
-cd "Krikbuzz _live"
+git clone https://github.com/VatsalGondaliya/krikbuzz-live.git
+cd krikbuzz-live
 ```
 
 ### 2. Backend setup
@@ -282,13 +283,11 @@ npm run build
    - Start Command: `npm start`
    - Add all env vars from `backend/.env.example` (set `NODE_ENV=production`, a strong `JWT_SECRET`, a strong `ADMIN_PASSWORD`, `GEMINI_API_KEY`, and `CORS_ORIGIN=https://<your-vercel-domain>`).
    - **Keep-alive ping:** Render's free tier sleeps after 15 minutes of inactivity, which pauses the `demo` simulator. Configure a free monitor (e.g., cron-job.org or UptimeRobot) to `GET https://<your-render-url>/api/health` every 5–10 minutes.
-3. **Frontend (Vercel):**
-   - Root Directory: `frontend/CricBuzz_live`
-   - Framework Preset: `Vite`
-   - Build Command: `npm run build`
-   - Output Directory: `dist`
-   - Env vars: `VITE_API_URL=https://<your-render-url>` and `VITE_WS_URL=wss://<your-render-url>`.
-   - Make sure SPA rewrites fall back to `index.html` if deep-linking to `/match/:id`, `/login`, or `/admin`.
+3. **Frontend (Netlify):**
+   - Configured via root `netlify.toml` (`base = "frontend/CricBuzz_live"`, `command = "npm run build"`, `publish = "dist"`, and SPA redirect `/* → /index.html 200`).
+   - Env vars: `VITE_API_URL=https://krikbuzz-live-api-et9c.onrender.com` and `VITE_WS_URL=wss://krikbuzz-live-api-et9c.onrender.com`.
+   - Set **Site visibility** to **Public** so the live link opens without login in incognito.
+   - *(Note: `frontend/CricBuzz_live/vercel.json` is also included if you prefer deploying the frontend on Vercel instead.)*
 
 ---
 
